@@ -1,8 +1,8 @@
-# <img src="web/brand/quion.svg" height="30" align="top" alt="Quion Launcher logo"> Quoin launcher
+# <img src="web/brand/quion.svg" height="30" align="top" alt="Quoin Launcher logo"> Quoin launcher
 
 One static UI, served as-is by Vercel and embedded by Tauri 2. No npm, frontend build, remote font service or runtime asset download. The launcher is local; following a launch or repository link requires network access.
 
-![Quion Launcher desktop app](docs/screenshot.png)
+![Quoin Launcher desktop app](docs/screenshot.png)
 
 ## Prepare a fresh workspace
 
@@ -12,8 +12,8 @@ From the repo root, run `python3 tools/vendor.py` once before publishing. This u
 
 Run `python3 -m http.server 8080 --directory web` and visit http://localhost:8080. ES modules need HTTP rather than file URLs. The repository root index.html is only a preview redirect. In Vercel use Other, repository root, no install or build command; vercel.json publishes web/ with a same-origin CSP and no functions.
 
-- web/index.html and style.css: page, controls, responsive switcher. style.css is the restyled sheet for this copy. The hero enlarges the Q mark's geometry; the art-m, art-d and art-v symbols in index.html are the card illustrations. Brand marks and icons are unchanged; the header lockup reads Quion Launcher instead of Quion / Launcher.
-- Not carried over from the original repository: web/css/quion.css, web/js/app.js and web/js/theme-boot.js, which no page loads.
+- web/index.html and style.css: page, controls, responsive switcher. style.css is the restyled sheet for this copy. The hero enlarges the Q mark's geometry; the art-m, art-d and art-v symbols in index.html are the card illustrations. Brand marks and icons are unchanged; the header lockup reads Quoin Launcher.
+- No unused assets ship: everything under web/ is embedded in the desktop build.
 - Desktop layout: from 900 px wide, the header, hero, cards and footer share one window. Hero type, card art and padding scale with window height, with a compact step at 780 px tall and below. Card shortcut chips (M / 1) show from 1000 px wide. It fits at 560 px tall even at 900 px wide, and scrolls slightly at 520. Under 900 px wide the cards stack, the footer stacks under the legal line, and the page scrolls. The desktop window opens at 1180 × 640 so it fits a 768 px tall screen.
 - Focus: a card's primary button, card body and Source link give the same tint, accent and arrow nudge when reached by keyboard as on hover.
 - Command palette: an empty search shows a muted message; the palette is capped at 28 vh from the top and scrolls its results, so it stays inside the window even at 500 px tall.
@@ -33,13 +33,14 @@ Install current stable Rust (1.90+) and OS dependencies listed at https://v2.tau
 
 ```sh
 cd src-tauri
-cargo generate-lockfile  # only for the initial checkout without Cargo.lock
 cargo check --locked
 cargo build --locked
 cargo run --locked
 ```
 
-Commit src-tauri/Cargo.lock and src-tauri/icons/ after the first check. build.rs rasterizes the suite SVG to PNG and a five-size ICO (16–256) and ICNS before Tauri consumes them. It does not rebuild the UI. src/main.rs and src/lib.rs start the native window defined by tauri.conf.json. Plugins: opener (HTTPS only, opened from the page through plugin:opener), single-instance (relaunching focuses the existing window) and window-state (remembers size and position; configured from Rust only, no JS permission granted). The main window capability only grants opener for HTTPS in the default browser; no path access or shell plugin. To package on the target OS, install `cargo install tauri-cli --version '^2' --locked` and run `cargo tauri build` from the repository root.
+src-tauri/Cargo.lock and src-tauri/icons/ are committed. build.rs rasterizes the suite SVG to PNG and a five-size ICO (16–256) and ICNS before Tauri consumes them. It does not rebuild the UI. src/main.rs and src/lib.rs start the native window defined by tauri.conf.json. Plugins: opener (HTTPS only, opened from the page through plugin:opener), single-instance (relaunching focuses the existing window) and window-state (remembers size and position; configured from Rust only, no JS permission granted). The main window capability only grants opener for HTTPS in the default browser; no path access or shell plugin. To package on the target OS, install `cargo install tauri-cli --version '^2' --locked` and run `cargo tauri build` from the repository root.
+
+Release: set the same version in src-tauri/tauri.conf.json and Cargo.toml, then push a `v<version>` tag. The release workflow builds Windows, macOS and Linux installers and creates a draft release to publish by hand.
 
 ## Smoke checks
 

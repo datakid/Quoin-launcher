@@ -15,5 +15,5 @@ pub fn run() {
                 .build(),
         )
         .run(tauri::generate_context!())
-        .expect("failed to run Quion");
+        .expect("failed to run Quoin");
 }

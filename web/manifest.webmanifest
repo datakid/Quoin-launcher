@@ -1,6 +1,6 @@
 {
-  "name": "Quion Launcher",
-  "short_name": "Quion",
+  "name": "Quoin Launcher",
+  "short_name": "Quoin",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

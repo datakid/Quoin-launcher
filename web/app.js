@@ -32,7 +32,7 @@ $('status').textContent=list.filter(a=>a.status==='live').length+' live';
 try{last=localStorage.getItem('quion.last');const card=Array.from($('apps').children).find(c=>c.dataset.id===last);if(card)card.classList.add('last')}catch{}
 const recent=commands.findIndex(c=>c.id===last&&c.label.startsWith('Launch '));
 if(recent>0)commands.unshift(commands.splice(recent,1)[0]);
-$('legal').textContent=(list.length?list.map(a=>'for '+a.language).join(' / ')+' — ':'')+'Quion is not affiliated with Microsoft.';
+$('legal').textContent=(list.length?list.map(a=>'for '+a.language).join(' / ')+' — ':'')+'Quoin is not affiliated with Microsoft.';
 if(!list.length)$('apps').textContent='No applications configured.';
 const menu=$('choices'),trigger=$('theme');
 function toggleMenu(show){menu.hidden=!show;trigger.setAttribute('aria-expanded',String(show));if(show)menu.querySelector('[aria-pressed=true]').focus()}
