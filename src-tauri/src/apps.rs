@@ -243,6 +243,18 @@ pub fn launch(path: &Path) -> Res<()> {
     } else {
         Command::new(path)
     };
+    let appimage = path.extension().is_some_and(|e| e == "AppImage");
+    let fuse = [
+        "/usr/lib/x86_64-linux-gnu",
+        "/usr/lib64",
+        "/usr/lib",
+        "/lib/x86_64-linux-gnu",
+    ]
+    .iter()
+    .any(|d| Path::new(d).join("libfuse.so.2").exists());
+    if appimage && !fuse {
+        cmd.env("APPIMAGE_EXTRACT_AND_RUN", "1");
+    }
     cmd.spawn().map(drop).map_err(err)
 }
 
@@ -255,7 +267,10 @@ pub fn status(id: &str, dir: &Path) -> Value {
 
 pub fn open(id: &str, dir: &Path) -> Res<()> {
     let have = installed(id, dir);
-    let new = latest(id).unwrap_or(None);
+    let new = match latest(id) {
+        Err(e) if have.is_none() => return Err(format!("Could not reach GitHub releases: {e}")),
+        r => r.unwrap_or(None),
+    };
     if let Some(r) = new {
         if have
             .as_ref()
