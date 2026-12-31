@@ -1,8 +1,10 @@
 # <img src="web/brand/quion.svg" height="30" align="top" alt="Quoin Launcher logo"> Quoin launcher
 
-One static UI, served as-is by Vercel and embedded by Tauri 2. No npm, frontend build, remote font service or runtime asset download. The launcher is local; following a launch or repository link requires network access.
+One static UI, served as-is by Vercel and embedded by Tauri 2. No npm, frontend build, remote font service or runtime asset download. The launcher is local; release checks, downloads and web links require network access.
 
 ![Quoin Launcher desktop app](docs/screenshot.png)
+
+Open work, the known timeout bug and the definition of done are in [HANDOFF.md](HANDOFF.md).
 
 ## Prepare a fresh workspace
 
@@ -10,7 +12,7 @@ From the repo root, run `python3 tools/vendor.py` once before publishing. This u
 
 ## Web
 
-Run `python3 -m http.server 8080 --directory web` and visit http://localhost:8080. ES modules need HTTP rather than file URLs. The repository root index.html is only a preview redirect. In Vercel use Other, repository root, no install or build command; vercel.json publishes web/ with a same-origin CSP and no functions.
+Run `python3 -m http.server 8080 --directory web` and visit http://localhost:8080. ES modules need HTTP rather than file URLs. The repository root index.html is only a preview redirect. In Vercel use Other, repository root, no install or build command; vercel.json publishes web/ with a CSP that allows same-origin files and api.github.com, and no functions.
 
 - web/index.html and style.css: page, controls, responsive switcher. style.css is the restyled sheet for this copy. The hero enlarges the Q mark's geometry; the art-m, art-d and art-v symbols in index.html are the card illustrations. Brand marks and icons are unchanged; the header lockup reads Quoin Launcher.
 - No unused assets ship: everything under web/ is embedded in the desktop build.
@@ -25,7 +27,8 @@ Run `python3 -m http.server 8080 --directory web` and visit http://localhost:808
 - web/theme.js: before-paint System (default), Light (paper), Dark (ink); localStorage key quion.theme. Updates the theme-color meta.
 - web/app.js: validated registry, navigation, command search (matches name, role, language; shows app marks, promotes the last launched app first, pointer follows keyboard highlight), status and legal line. Anywhere on an active card launches it; the last launched app is remembered in localStorage key quion.last and shows a Last opened badge. Skip link jumps to the applications list.
 - web/manifest.webmanifest: installable standalone app using the existing brand SVGs as icons.
-- web/apps/registry.js: only source of app entries. Duplicate an object; give it a unique id, uppercase letter, name, role, blurb, language, accent, existing local brand/*.svg mark, status, (accent also tints the card), enabled flag, HTTPS sourceUrl and, for live entries, HTTPS webUrl. desktop is null for the same destination or {url: 'https://…'} for a different HTTPS target. Use source for source-only releases and planned for status only. A new app shows a plain accent panel until an SVG symbol named art-<id> is added to index.html. Reorder the array to reassign number keys. Delete or set enabled:false to remove everywhere. Unknown statuses, duplicate ids/letters and invalid required URLs are ignored.
+- web/core/: release lookup, card states and the desktop controller. On the web, a card shows Download when a published build fits the visitor's system, and the Applications row offers the launcher itself.
+- web/apps/registry.js: only source of app entries. repo is the owner/name whose GitHub releases hold the installers; a new desktop app also needs an entry in spec and IDS in src-tauri/src/apps.rs. Duplicate an object; give it a unique id, uppercase letter, name, role, blurb, language, accent, existing local brand/*.svg mark, status, (accent also tints the card), enabled flag, HTTPS sourceUrl and, for live entries, HTTPS webUrl. desktop is null for the same destination or {url: 'https://…'} for a different HTTPS target. Use source for source-only releases and planned for status only. A new app shows a plain accent panel until an SVG symbol named art-<id> is added to index.html. Reorder the array to reassign number keys. Delete or set enabled:false to remove everywhere. Unknown statuses, duplicate ids/letters and invalid required URLs are ignored.
 
 ## Desktop
 
@@ -44,9 +47,10 @@ Release: set the same version in src-tauri/tauri.conf.json and Cargo.toml, then 
 
 ## Smoke checks
 
-- Verify only same-origin assets in Network, no Console errors. Check at 375, 768 and 1280 px and with reduced motion. Inspect launcher offline via the desktop build.
+- Run `node tests/node.mjs`, then serve the repo root and open /tests/. The last line must start with OK.
+- Verify only same-origin assets and api.github.com in Network, no Console errors. Check at 375, 768 and 1280 px and with reduced motion. Inspect launcher offline via the desktop build.
 - Try M/D/V and 1/2/3, arrows and Enter, and each Source link. Confirm one external destination per action. Open commands with Ctrl/Cmd K or /, type to filter, use arrows, Enter and Escape.
 - Change appearance, reload, then select System and change OS appearance.
 - Temporarily disable or reorder one registry entry. Reload and verify entries, status count, numeric keys, palette and legal line. Try a new unique planned entry and ensure there is no launch link. Revert the fixture changes.
 
-The desktop build installs, updates and opens Quoin M, D and V from their GitHub releases, checks each download against its SHA-256, and updates itself on start. An app with no release for the current system opens on the web.
+From 0.3.0 the desktop build checks GitHub releases at start, every six hours and on request. Install and Update run only when clicked, show progress and check the download against its SHA-256. Open starts the installed version. The launcher updates itself only when asked. An app with no build for the current system opens on the web.

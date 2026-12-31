@@ -1,7 +1,11 @@
 mod apps;
 
-use std::path::PathBuf;
-use tauri::{AppHandle, Manager};
+use serde_json::{json, Value};
+use std::{cell::Cell, collections::HashSet, path::PathBuf, sync::Mutex};
+use tauri::{ipc::Channel, AppHandle, Manager};
+
+#[derive(Default)]
+struct Busy(Mutex<HashSet<String>>);
 
 fn dir(app: &AppHandle) -> Result<PathBuf, String> {
     app.path()
@@ -10,32 +14,101 @@ fn dir(app: &AppHandle) -> Result<PathBuf, String> {
         .map_err(|e| e.to_string())
 }
 
+fn known(id: &str) -> Result<(), String> {
+    apps::IDS
+        .contains(&id)
+        .then_some(())
+        .ok_or_else(|| "Unknown app".into())
+}
+
 #[tauri::command(async)]
-fn status(app: AppHandle) -> Result<Vec<serde_json::Value>, String> {
+fn installed_apps(app: AppHandle) -> Result<Vec<Value>, String> {
     let dir = dir(&app)?;
-    Ok(apps::IDS.iter().map(|id| apps::status(id, &dir)).collect())
+    Ok(apps::IDS
+        .iter()
+        .map(|id| json!({ "id": id, "installed": apps::installed(id, &dir).map(|(v, _)| v) }))
+        .collect())
+}
+
+#[tauri::command(async)]
+fn check_apps(app: AppHandle) -> Result<Vec<Value>, String> {
+    let dir = dir(&app)?;
+    let own = app.package_info().version.to_string();
+    let mut rows: Vec<Value> = std::thread::scope(|s| {
+        let jobs: Vec<_> = apps::IDS
+            .iter()
+            .copied()
+            .chain(["launcher"])
+            .map(|id| s.spawn(move || (id, apps::latest(id))))
+            .collect();
+        jobs.into_iter()
+            .filter_map(|j| j.join().ok())
+            .map(|(id, found)| {
+                let have = if id == "launcher" {
+                    Some(own.clone())
+                } else {
+                    apps::installed(id, &dir).map(|(v, _)| v)
+                };
+                apps::status(id, have, found)
+            })
+            .collect()
+    });
+    if cfg!(target_os = "linux") && apps::self_image().is_none() {
+        for row in rows.iter_mut().filter(|r| r["id"] == "launcher") {
+            row["manual"] = json!(true);
+        }
+    }
+    Ok(rows)
 }
 
 #[tauri::command(async)]
 fn open_app(app: AppHandle, id: String) -> Result<(), String> {
-    if !apps::IDS.contains(&id.as_str()) {
-        return Err("Unknown app".into());
-    }
+    known(&id)?;
     apps::open(&id, &dir(&app)?)
 }
 
-fn update_self(app: &AppHandle) -> Result<(), String> {
-    let Some(r) = apps::latest("launcher")? else {
-        return Ok(());
-    };
-    if apps::parts(&r.version) <= apps::parts(&app.package_info().version.to_string()) {
-        return Ok(());
+#[tauri::command(async)]
+fn install_app(app: AppHandle, id: String, on: Channel<Value>) -> Result<String, String> {
+    if id != "launcher" {
+        known(&id)?;
     }
-    let dir = dir(app)?;
-    apps::install("launcher", &r, &dir)?;
-    #[cfg(unix)]
+    let busy = app.state::<Busy>();
+    if !busy
+        .0
+        .lock()
+        .map_err(|e| e.to_string())?
+        .insert(id.clone())
     {
-        let (_, path) = apps::installed("launcher", &dir).ok_or("Update not found")?;
+        return Err("Already installing".into());
+    }
+    let result = install(&app, &id, &on);
+    if let Ok(mut set) = busy.0.lock() {
+        set.remove(&id);
+    }
+    result
+}
+
+fn install(app: &AppHandle, id: &str, on: &Channel<Value>) -> Result<String, String> {
+    let dir = dir(app)?;
+    let release = apps::latest(id)?.ok_or("No desktop release for this system yet")?;
+    let last = Cell::new(u64::MAX);
+    let path = apps::install(id, &release, &dir, &|done, total| {
+        let percent = (done * 100).checked_div(total).unwrap_or(0).min(100);
+        if last.replace(percent) != percent {
+            let _ = on.send(json!({ "percent": percent }));
+        }
+    })?;
+    if id == "launcher" {
+        restart(app, path)?;
+        return Ok(release.version);
+    }
+    apps::installed(id, &dir)
+        .map(|(v, _)| v)
+        .ok_or_else(|| "The installer finished but the app was not found".into())
+}
+
+fn restart(app: &AppHandle, path: Option<PathBuf>) -> Result<(), String> {
+    if let Some(path) = path {
         let start = if cfg!(target_os = "macos") {
             "sleep 1; open -n \"$0\""
         } else {
@@ -65,18 +138,13 @@ pub fn run() {
                 .open_js_links_on_click(false)
                 .build(),
         )
-        .invoke_handler(tauri::generate_handler![status, open_app])
-        .setup(|app| {
-            let handle = app.handle().clone();
-            if !cfg!(debug_assertions) {
-                std::thread::spawn(move || {
-                    if let Err(e) = update_self(&handle) {
-                        eprintln!("update: {e}");
-                    }
-                });
-            }
-            Ok(())
-        })
+        .manage(Busy::default())
+        .invoke_handler(tauri::generate_handler![
+            installed_apps,
+            check_apps,
+            open_app,
+            install_app
+        ])
         .run(tauri::generate_context!())
         .expect("failed to run Quoin");
 }

@@ -2,8 +2,10 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
+    io::{Read, Write},
     path::{Path, PathBuf},
     process::Command,
+    time::Duration,
 };
 use ureq::tls::{RootCerts, TlsConfig};
 
@@ -34,45 +36,77 @@ pub fn parts(v: &str) -> Vec<u64> {
         .collect()
 }
 
-fn fits(name: &str) -> bool {
-    if cfg!(windows) {
-        name.ends_with("_x64-setup.exe")
-    } else if cfg!(target_os = "macos") {
-        let arch = if cfg!(target_arch = "aarch64") {
-            "_aarch64.dmg"
-        } else {
-            "_x64.dmg"
-        };
-        name.ends_with("_universal.dmg") || name.ends_with(arch)
-    } else {
-        name.ends_with("_amd64.AppImage")
+fn fits(name: &str, os: &str, arch: &str) -> bool {
+    match (os, arch) {
+        ("windows", _) => name.ends_with("_x64-setup.exe"),
+        ("macos", "aarch64") => {
+            name.ends_with("_universal.dmg") || name.ends_with("_aarch64.dmg")
+        }
+        ("macos", _) => name.ends_with("_universal.dmg") || name.ends_with("_x64.dmg"),
+        ("linux", "x86_64") => name.ends_with("_amd64.AppImage"),
+        _ => false,
     }
 }
 
-fn get(url: &str) -> Res<Vec<u8>> {
+fn http(e: ureq::Error) -> String {
+    match e {
+        ureq::Error::StatusCode(403 | 429) => {
+            "GitHub is limiting requests from this network. Try again in an hour.".into()
+        }
+        e => format!("Could not reach GitHub: {e}"),
+    }
+}
+
+fn agent(limit: Duration) -> ureq::Agent {
     let tls = TlsConfig::builder()
         .root_certs(RootCerts::PlatformVerifier)
         .build();
-    let agent: ureq::Agent = ureq::Agent::config_builder().tls_config(tls).build().into();
-    let mut req = agent.get(url).header("User-Agent", "quoin-launcher");
+    ureq::Agent::config_builder()
+        .tls_config(tls)
+        .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_global(Some(limit))
+        .build()
+        .into()
+}
+
+fn get(url: &str) -> Res<Vec<u8>> {
+    let mut req = agent(Duration::from_secs(20))
+        .get(url)
+        .header("User-Agent", "quoin-launcher");
     if cfg!(test) && url.starts_with("https://api.github.com/") {
         if let Ok(t) = std::env::var("GITHUB_TOKEN") {
             req = req.header("Authorization", &format!("Bearer {t}"));
         }
     }
     req.call()
-        .map_err(err)?
+        .map_err(http)?
         .body_mut()
         .with_config()
-        .limit(400 << 20)
+        .limit(8 << 20)
         .read_to_vec()
-        .map_err(err)
+        .map_err(http)
 }
 
 pub struct Release {
     pub version: String,
     url: String,
     digest: String,
+    size: u64,
+}
+
+fn pick(list: &[Value], os: &str, arch: &str) -> Option<Release> {
+    list.iter().filter(|r| r["draft"] == false).find_map(|r| {
+        let a = r["assets"]
+            .as_array()?
+            .iter()
+            .find(|a| fits(a["name"].as_str().unwrap_or(""), os, arch))?;
+        Some(Release {
+            version: r["tag_name"].as_str()?.trim_start_matches('v').into(),
+            url: a["browser_download_url"].as_str()?.into(),
+            digest: a["digest"].as_str()?.strip_prefix("sha256:")?.into(),
+            size: a["size"].as_u64().unwrap_or(0),
+        })
+    })
 }
 
 pub fn latest(id: &str) -> Res<Option<Release>> {
@@ -81,17 +115,7 @@ pub fn latest(id: &str) -> Res<Option<Release>> {
         "https://api.github.com/repos/datakid/{repo}/releases?per_page=10"
     ))?;
     let list: Vec<Value> = serde_json::from_slice(&body).map_err(err)?;
-    Ok(list.iter().filter(|r| r["draft"] == false).find_map(|r| {
-        let a = r["assets"]
-            .as_array()?
-            .iter()
-            .find(|a| fits(a["name"].as_str().unwrap_or("")))?;
-        Some(Release {
-            version: r["tag_name"].as_str()?.trim_start_matches('v').into(),
-            url: a["browser_download_url"].as_str()?.into(),
-            digest: a["digest"].as_str()?.strip_prefix("sha256:")?.into(),
-        })
-    }))
+    Ok(pick(&list, std::env::consts::OS, std::env::consts::ARCH))
 }
 
 #[cfg(windows)]
@@ -166,22 +190,69 @@ pub fn installed(id: &str, dir: &Path) -> Option<(String, PathBuf)> {
     })
 }
 
-fn download(r: &Release, dir: &Path, file: &str) -> Res<PathBuf> {
+type Progress<'a> = &'a dyn Fn(u64, u64);
+
+fn save(mut from: impl Read, r: &Release, part: &Path, progress: Progress) -> Res<()> {
+    let mut file = fs::File::create(part).map_err(err)?;
+    let mut hash = Sha256::new();
+    let mut buf = vec![0u8; 1 << 16];
+    let mut done = 0;
+    loop {
+        let n = from
+            .read(&mut buf)
+            .map_err(|e| format!("Download interrupted: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        file.write_all(&buf[..n]).map_err(err)?;
+        hash.update(&buf[..n]);
+        done += n as u64;
+        progress(done, r.size);
+    }
+    file.sync_all().map_err(err)?;
+    let sum: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    if sum != r.digest {
+        return Err("Download did not match its checksum".into());
+    }
+    Ok(())
+}
+
+fn download(r: &Release, dir: &Path, file: &str, progress: Progress) -> Res<PathBuf> {
     if !r.url.starts_with("https://github.com/datakid/") {
         return Err("Unexpected download address".into());
     }
-    let data = get(&r.url)?;
-    let hash: String = Sha256::digest(&data)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    if hash != r.digest {
-        return Err("Download did not match its checksum".into());
-    }
     fs::create_dir_all(dir).map_err(err)?;
+    let mut res = agent(Duration::from_secs(1800))
+        .get(&r.url)
+        .header("User-Agent", "quoin-launcher")
+        .call()
+        .map_err(http)?;
+    let body = res.body_mut().with_config().limit(400 << 20).reader();
+    let part = dir.join(format!("{file}.part"));
+    if let Err(e) = save(body, r, &part, progress) {
+        let _ = fs::remove_file(&part);
+        return Err(e);
+    }
     let path = dir.join(file);
-    fs::write(&path, data).map_err(err)?;
+    fs::rename(&part, &path).map_err(err)?;
     Ok(path)
+}
+
+fn replace(new: &Path, target: &Path) -> Res<()> {
+    let old = target.with_extension("old");
+    let _ = fs::remove_dir_all(&old);
+    let had = target.exists();
+    if had {
+        fs::rename(target, &old).map_err(err)?;
+    }
+    if let Err(e) = fs::rename(new, target) {
+        if had {
+            let _ = fs::rename(&old, target);
+        }
+        return Err(err(e));
+    }
+    let _ = fs::remove_dir_all(old);
+    Ok(())
 }
 
 fn run(cmd: &mut Command) -> Res<()> {
@@ -191,20 +262,27 @@ fn run(cmd: &mut Command) -> Res<()> {
         .ok_or_else(|| format!("Installer failed: {s}"))
 }
 
-pub fn install(id: &str, r: &Release, dir: &Path) -> Res<()> {
+pub fn self_image() -> Option<PathBuf> {
+    std::env::var_os("APPIMAGE").map(PathBuf::from)
+}
+
+pub fn install(id: &str, r: &Release, dir: &Path, progress: Progress) -> Res<Option<PathBuf>> {
     let (_, name, bin) = spec(id)?;
     if cfg!(windows) {
-        let file = download(r, dir, &format!("{bin}-setup.exe"))?;
+        let file = download(r, dir, &format!("{bin}-setup.exe"), progress)?;
         if id == "launcher" {
             Command::new(file)
                 .args(["/P", "/R", "/UPDATE"])
                 .spawn()
                 .map_err(err)?;
         } else {
-            run(Command::new(file).arg("/S"))?;
+            let done = run(Command::new(&file).arg("/S"));
+            let _ = fs::remove_file(file);
+            done?;
         }
+        Ok(None)
     } else if cfg!(target_os = "macos") {
-        let file = download(r, dir, &format!("{bin}.dmg"))?;
+        let file = download(r, dir, &format!("{bin}.dmg"), progress)?;
         let mount = dir.join(format!("{bin}-mount"));
         let apps = match installed(id, dir) {
             Some((_, app)) => app.parent().map(Path::to_path_buf).unwrap_or_default(),
@@ -216,23 +294,37 @@ pub fn install(id: &str, r: &Release, dir: &Path) -> Res<()> {
             .arg(&mount)
             .arg(&file))?;
         let app = format!("{name}.app");
-        let _ = fs::remove_dir_all(apps.join(&app));
-        let copied = run(Command::new("ditto")
-            .arg(mount.join(&app))
-            .arg(apps.join(&app)));
+        let target = apps.join(&app);
+        let fresh = target.with_extension("new");
+        let _ = fs::remove_dir_all(&fresh);
+        let copied = run(Command::new("ditto").arg(mount.join(&app)).arg(&fresh));
         let _ = run(Command::new("hdiutil").arg("detach").arg(&mount));
         let _ = fs::remove_file(file);
-        copied?;
+        if let Err(e) = copied {
+            let _ = fs::remove_dir_all(&fresh);
+            return Err(e);
+        }
+        replace(&fresh, &target)?;
+        Ok(Some(target))
+    } else if id == "launcher" {
+        let target = self_image().ok_or("Update this copy with your package manager")?;
+        let path = download(r, dir, &format!("{bin}-update.AppImage"), progress)?;
+        let fresh = target.with_extension("new");
+        fs::copy(&path, &fresh).map_err(err)?;
+        let _ = fs::remove_file(path);
+        run(Command::new("chmod").arg("755").arg(&fresh))?;
+        fs::rename(&fresh, &target).map_err(err)?;
+        Ok(Some(target))
     } else {
         let old = installed(id, dir);
         let target = format!("{bin}_{}.AppImage", r.version);
-        let path = download(r, dir, &target)?;
+        let path = download(r, dir, &target, progress)?;
         run(Command::new("chmod").arg("755").arg(&path))?;
         if let Some((_, p)) = old.filter(|(_, p)| p.starts_with(dir) && *p != path) {
             let _ = fs::remove_file(p);
         }
+        Ok(Some(path))
     }
-    Ok(())
 }
 
 pub fn launch(path: &Path) -> Res<()> {
@@ -258,28 +350,17 @@ pub fn launch(path: &Path) -> Res<()> {
     cmd.spawn().map(drop).map_err(err)
 }
 
-pub fn status(id: &str, dir: &Path) -> Value {
-    let have = installed(id, dir).map(|(v, _)| v);
-    let new = latest(id).ok().flatten().map(|r| r.version);
+pub fn status(id: &str, have: Option<String>, found: Res<Option<Release>>) -> Value {
+    let (new, error) = match found {
+        Ok(r) => (r.map(|r| r.version), None),
+        Err(e) => (None, Some(e)),
+    };
     let update = matches!((&have, &new), (Some(a), Some(b)) if parts(b) > parts(a));
-    json!({ "id": id, "installed": have, "latest": new, "update": update })
+    json!({ "id": id, "installed": have, "latest": new, "update": update, "error": error })
 }
 
 pub fn open(id: &str, dir: &Path) -> Res<()> {
-    let have = installed(id, dir);
-    let new = match latest(id) {
-        Err(e) if have.is_none() => return Err(format!("Could not reach GitHub releases: {e}")),
-        r => r.unwrap_or(None),
-    };
-    if let Some(r) = new {
-        if have
-            .as_ref()
-            .is_none_or(|(v, _)| parts(&r.version) > parts(v))
-        {
-            install(id, &r, dir)?;
-        }
-    }
-    let (_, path) = installed(id, dir).ok_or("No desktop release for this system yet")?;
+    let (_, path) = installed(id, dir).ok_or("This app is no longer installed")?;
     launch(&path)
 }
 
@@ -292,12 +373,79 @@ mod tests {
         assert!(parts("v0.10.0") > parts("0.9.9-alpha"));
     }
 
+    fn release(tag: &str, draft: bool, names: &[&str]) -> Value {
+        let assets: Vec<Value> = names
+            .iter()
+            .map(|n| json!({ "name": n, "size": 3, "digest": "sha256:aa", "browser_download_url": format!("https://github.com/datakid/x/{n}") }))
+            .collect();
+        json!({ "tag_name": tag, "draft": draft, "assets": assets })
+    }
+
+    #[test]
+    fn picks_newest_published_build_for_the_system() {
+        let list = [
+            release("v0.3.0", true, &["Q_0.3.0_x64-setup.exe"]),
+            release("v0.2.0", false, &[]),
+            release(
+                "v0.1.3-alpha",
+                false,
+                &["Q_0.1.3_aarch64.dmg", "Q_0.1.3_x64-setup.exe", "Q_0.1.3_amd64.AppImage"],
+            ),
+        ];
+        for (os, arch) in [("windows", "x86_64"), ("macos", "aarch64"), ("linux", "x86_64")] {
+            assert_eq!(pick(&list, os, arch).unwrap().version, "0.1.3-alpha");
+        }
+        assert!(pick(&list, "macos", "x86_64").is_none());
+        assert!(pick(&list, "linux", "aarch64").is_none());
+    }
+
+    #[test]
+    fn status_reports_updates_and_errors() {
+        let list = [release("v0.2.0", false, &["Q_0.2.0_x64-setup.exe"])];
+        let found = || Ok(pick(&list, "windows", "x86_64"));
+        assert_eq!(status("m", Some("0.1.9".into()), found())["update"], true);
+        assert_eq!(status("m", Some("0.2.0".into()), found())["update"], false);
+        assert_eq!(status("m", None, found())["update"], false);
+        assert_eq!(status("m", None, Err("offline".into()))["error"], "offline");
+    }
+
+    #[test]
+    fn save_checks_the_checksum() {
+        let part = std::env::temp_dir().join(format!("quoin-save-{}", std::process::id()));
+        let mut r = Release {
+            version: "1.0.0".into(),
+            url: String::new(),
+            digest: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into(),
+            size: 3,
+        };
+        let seen = std::cell::Cell::new((0, 0));
+        save(&b"abc"[..], &r, &part, &|a, b| seen.set((a, b))).unwrap();
+        assert_eq!(seen.get(), (3, 3));
+        r.digest = "00".into();
+        assert!(save(&b"abc"[..], &r, &part, &|_, _| {}).is_err());
+        fs::remove_file(part).unwrap();
+    }
+
+    #[test]
+    fn replace_keeps_the_old_copy_when_the_new_one_is_missing() {
+        let dir = std::env::temp_dir().join(format!("quoin-replace-{}", std::process::id()));
+        let target = dir.join("Quoin M.app");
+        fs::create_dir_all(&target).unwrap();
+        assert!(replace(&dir.join("missing"), &target).is_err());
+        assert!(target.exists());
+        let fresh = dir.join("Quoin M.new");
+        fs::create_dir_all(fresh.join("inside")).unwrap();
+        replace(&fresh, &target).unwrap();
+        assert!(target.join("inside").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     #[ignore]
     fn installs_quoin_m() {
         let dir = std::env::temp_dir().join("quoin-test");
         let r = latest("m").unwrap().expect("release");
-        install("m", &r, &dir).unwrap();
+        install("m", &r, &dir, &|_, _| {}).unwrap();
         let (v, path) = installed("m", &dir).expect("not detected");
         assert_eq!(parts(&v), parts(&r.version));
         assert!(path.exists());
