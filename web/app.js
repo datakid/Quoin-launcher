@@ -69,16 +69,17 @@ async function desktop(){
   const slot=slots[s.id];
   if(!slot||!(s.installed||s.latest))continue;
   const label=!s.installed?'Install':s.update?'Update & open':'Open';
-  const button=document.createElement('button'),web=slot.primary.cloneNode(true);
-  button.type='button';button.className=slot.primary.className;button.textContent=label;
+  const main=slot.primary,web=main.cloneNode(true);let busy=false;
   web.textContent='Web';web.href=slot.web;web.className=slot.actions.lastElementChild.className;
-  button.onclick=async()=>{
-   button.disabled=true;button.textContent=s.installed&&!s.update?'Opening…':'Installing…';$('error').hidden=true;
-   try{await native.core.invoke('open_app',{id:s.id});button.textContent='Open';s.installed=s.latest;s.update=false}
-   catch(e){button.textContent=label;$('error').textContent='Error: '+slot.name+': '+e;$('error').hidden=false}
-   button.disabled=false;
+  main.textContent=label;
+  main.onclick=async e=>{
+   e.preventDefault();e.stopPropagation();if(busy)return;
+   busy=true;main.textContent=s.installed&&!s.update?'Opening…':'Installing…';$('error').hidden=true;
+   try{await native.core.invoke('open_app',{id:s.id});main.textContent='Open';s.installed=s.latest;s.update=false}
+   catch(x){main.textContent=label;$('error').textContent='Error: '+slot.name+': '+x;$('error').hidden=false}
+   busy=false;
   };
-  slot.primary.replaceWith(button);button.after(web);slot.primary=button;
+  main.after(web);
  }
 }
 desktop();
