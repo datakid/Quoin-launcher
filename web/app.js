@@ -1,5 +1,5 @@
 import {apps} from './apps/registry.js';
-const $=id=>document.getElementById(id), native=window.__TAURI__, theme=window.appearance;
+const $=id=>document.getElementById(id), native=window.__TAURI__, slots={}, theme=window.appearance;
 function el(tag,cls='',text=''){const node=document.createElement(tag);node.className=cls;node.textContent=text;return node}
 function icon(name){const svg=document.createElementNS('http://www.w3.org/2000/svg','svg'),use=document.createElementNS(svg.namespaceURI,'use');use.setAttribute('href','#'+name);svg.setAttribute('aria-hidden','true');svg.append(use);return svg}
 function https(value){try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password}catch{return false}}
@@ -21,7 +21,7 @@ list.forEach((a,i)=>{
  const card=el('article'),top=el('div','top'),mark=el('img','mark'),keys=el('div','keys'),actions=el('div','actions'),stage=el('div','stage');card.dataset.id=a.id;stage.append(icon('art-'+a.id),el('span','badge','Last opened'));mark.alt='';mark.src=a.mark;if(/^#[0-9a-f]{6}$/i.test(a.accent))card.style.setProperty('--accent',a.accent);
  const live=a.status==='live',planned=a.status==='planned';let primary;
  if(!planned){keys.append(el('kbd','',a.letter));if(i<9)keys.append('/',el('kbd','',i+1));
- primary=link(live?'Launch':'View source',live?(native?a.desktop?.url??a.webUrl:a.webUrl):a.sourceUrl,true,a);actions.append(primary);
+ primary=link(live?'Launch':'View source',live?(native?a.desktop?.url??a.webUrl:a.webUrl):a.sourceUrl,true,a);actions.append(primary);if(native&&live)slots[a.id]={primary,actions,web:a.webUrl,name:a.name};
  commands.push({id:a.id,mark:a.mark,label:(live?'Launch ':'View source · ')+a.name,keywords:a.role+' '+a.language,key:a.letter,run:()=>primary.click()});
  if(live){const source=link('Source',a.sourceUrl,false,a);actions.append(source);commands.push({id:a.id,mark:a.mark,label:'View source · '+a.name,keywords:a.role+' '+a.language,run:()=>source.click()})}
  }else actions.append(el('span','pending','Planned'));
@@ -63,3 +63,22 @@ document.addEventListener('keydown',e=>{
  if(step){const rows=launchers.filter(Boolean);if(!rows.length)return;e.preventDefault();let i=rows.indexOf(e.target);if(i<0)i=step>0?-1:0;rows[(i+step+rows.length)%rows.length].focus();return}
  const i=/^[1-9]$/.test(key)?Number(key)-1:list.findIndex(a=>a.letter===key.toUpperCase());if(launchers[i]){e.preventDefault();launchers[i].click()}
 });
+async function desktop(){
+ if(!native)return;
+ for(const s of await native.core.invoke('status')){
+  const slot=slots[s.id];
+  if(!slot||!(s.installed||s.latest))continue;
+  const label=!s.installed?'Install':s.update?'Update & open':'Open';
+  const button=document.createElement('button'),web=slot.primary.cloneNode(true);
+  button.type='button';button.className=slot.primary.className;button.textContent=label;
+  web.textContent='Web';web.href=slot.web;web.className=slot.actions.lastElementChild.className;
+  button.onclick=async()=>{
+   button.disabled=true;button.textContent=s.installed&&!s.update?'Opening…':'Installing…';$('error').hidden=true;
+   try{await native.core.invoke('open_app',{id:s.id});button.textContent='Open';s.installed=s.latest;s.update=false}
+   catch(e){button.textContent=label;$('error').textContent='Error: '+slot.name+': '+e;$('error').hidden=false}
+   button.disabled=false;
+  };
+  slot.primary.replaceWith(button);button.after(web);slot.primary=button;
+ }
+}
+desktop();

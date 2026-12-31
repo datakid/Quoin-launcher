@@ -37,6 +37,9 @@ jobs:
       - run: npx --yes @tauri-apps/cli@2 build ${{ matrix.args }} -- --locked
         env:
           APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && '-' || '' }}
+      - run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml -- --include-ignored
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ runner.os }}

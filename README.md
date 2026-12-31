@@ -48,3 +48,5 @@ Release: set the same version in src-tauri/tauri.conf.json and Cargo.toml, then 
 - Try M/D/V and 1/2/3, arrows and Enter, and each Source link. Confirm one external destination per action. Open commands with Ctrl/Cmd K or /, type to filter, use arrows, Enter and Escape.
 - Change appearance, reload, then select System and change OS appearance.
 - Temporarily disable or reorder one registry entry. Reload and verify entries, status count, numeric keys, palette and legal line. Try a new unique planned entry and ensure there is no launch link. Revert the fixture changes.
+
+The desktop build installs, updates and opens Quoin M, D and V from their GitHub releases, checks each download against its SHA-256, and updates itself on start. An app with no release for the current system opens on the web.
