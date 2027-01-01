@@ -6,33 +6,27 @@ Rules: no code comments, no visual redesign, no new dependencies without a reaso
 
 | Part | State |
 | --- | --- |
-| Timeout fix, Quoin-M | Merged to main and deployed. The `m2-dv` branch has its own runtime with a 120 s limit; merging it will conflict in `kit-runtime/index.js` and the three worker files. |
-| Timeout fix, Quoin-D and Quoin-V | Committed on `fix/stopped-after`, not pushed. |
-| Desktop apps for D (0.1.0) and V (0.2.0) | Committed on the same branches, not pushed. |
-| Launcher 0.3.0 | Committed on `release/0.3.0`, not pushed. |
+| Timeout fix | Merged and deployed for Quoin-M, Quoin-D and Quoin-V web. |
+| Launcher 0.3.0 | Published. The website has the platform picker. |
+| Quoin-M desktop | `v0.1.3-alpha` published. |
+| Quoin-V desktop | `v0.2.0` published. Tagged before the timeout fix. |
+| Quoin-D desktop | Pull request #9, not merged. Its README says desktop waits until the web app meets its plan. |
 
-## Checked on Linux
+## Checked
 
-- Slow engine load: old M, D and V show "Stopped after"; new builds show results. An endless run still stops at 8 s (M, V) and 15 s (D).
-- Launcher tests, 15 of 15. Rust tests, including a real Quoin M install.
-- The real launcher installed Quoin M and opened it.
-- D and V desktop builds start, calculate and save an export.
-- Launcher Windows and macOS code type-checks. It has not run there.
+- CI and release builds pass on Windows, macOS and Linux. The Quoin M install test passes on all three.
+- On Linux the released launcher installed and opened Quoin M. The install code installed Quoin V 0.2.0.
+- A simulated slow engine load breaks the old web builds and not the fixed ones.
 
-## Left, in order
+## Left
 
-1. Push the three branches. The token needs Contents and Workflows write on Quoin-launcher, Quoin-D and Quoin-V.
-2. Launcher: `test.yml` green on Windows, macOS and Linux.
-3. Tag `v0.3.0` on the launcher branch, publish the draft, install it by hand.
-4. Merge the launcher branch to main. Merging first makes Get desktop app offer v0.1.0.
-5. D and V: merge to main, run the `desktop` workflow, tag `v0.1.0` (D) and `v0.2.0` (V), publish the drafts. Both cards change from Web only to Install.
-
-## Check by hand on Windows and macOS
-
-- [ ] Install, Open, Update and Update launcher.
-- [ ] What SmartScreen and Gatekeeper show for unsigned builds.
-- [ ] D and V: Export saves a file.
-- [ ] Apps open on the machine that showed "Stopped after". If not, capture the exact text, Network tab and Console.
+- [ ] Install launcher 0.3.0 by hand once on Windows and macOS. Check Install, Open, Update and Update launcher.
+- [ ] Note what SmartScreen and Gatekeeper show. Builds are unsigned.
+- [ ] Open the web apps on the machine that showed "Stopped after". If it still shows, capture the exact text, Network tab and Console.
+- [ ] Decide on D desktop. Merging #9 and tagging `v0.1.1` publishes it at once.
+- [ ] The next V release picks up the timeout fix.
+- [ ] Merging M's `m2-dv` into main will conflict in `kit-runtime/index.js` and the three worker files.
+- [ ] Delete the unused `v0.2.0` draft release on the launcher.
 
 ## UX contract
 
