@@ -6,6 +6,8 @@ Rules: no code comments, no visual redesign, no new dependencies without a reaso
 
 Current focus is the desktop launcher. Quoin-M, Quoin-D and Quoin-V continue on their own.
 
+Launcher 0.3.1 is published. Updating 0.3.0 to 0.3.1 with its own button was run on Linux. CI on Windows, macOS and Linux installs Quoin M and opens it. Windows and macOS also refuse to overwrite it while open.
+
 ## Desktop behaviour
 
 - Release lists are saved. A GitHub limit or no network keeps Install working from the saved list.
@@ -17,7 +19,8 @@ Current focus is the desktop launcher. Quoin-M, Quoin-D and Quoin-V continue on 
 ## Left
 
 - [ ] Quoin-M `v0.1.3-alpha` AppImage needs glibc 2.38 (Ubuntu 24.04 or newer). Building it on `ubuntu-22.04` would widen that. Change belongs in Quoin-M.
-- [ ] Install the launcher by hand on Windows and macOS and check Install, Open, Update.
+- [ ] On Windows and macOS, check Install, Open, Update and Update launcher by hand.
+- [ ] Delete the unused `v0.2.0` draft release.
 - [ ] Note what SmartScreen and Gatekeeper show. Builds are unsigned.
 - [ ] On Linux with NVIDIA, if the window is blank or crashes, start it with `__NV_DISABLE_EXPLICIT_SYNC=1`. Add it to the launcher only if it helps.
 
