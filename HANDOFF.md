@@ -4,29 +4,22 @@ Rules: no code comments, no visual redesign, no new dependencies without a reaso
 
 ## State
 
-| Part | State |
-| --- | --- |
-| Timeout fix | Merged and deployed for Quoin-M, Quoin-D and Quoin-V web. |
-| Launcher 0.3.0 | Published. The website has the platform picker. |
-| Quoin-M desktop | `v0.1.3-alpha` published. |
-| Quoin-V desktop | `v0.2.0` published. Tagged before the timeout fix. |
-| Quoin-D desktop | Pull request #9, not merged. Its README says desktop waits until the web app meets its plan. |
+Current focus is the desktop launcher. Quoin-M, Quoin-D and Quoin-V continue on their own.
 
-## Checked
+## Desktop behaviour
 
-- CI and release builds pass on Windows, macOS and Linux. The Quoin M install test passes on all three.
-- On Linux the released launcher installed and opened Quoin M. The install code installed Quoin V 0.2.0.
-- A simulated slow engine load breaks the old web builds and not the fixed ones.
+- Release lists are saved. A GitHub limit or no network keeps Install working from the saved list.
+- On Windows and macOS an install is refused while that app is open.
+- The macOS launcher updates the copy it runs from.
+- A Windows launcher not installed from the setup exe offers the download page instead of updating itself.
+- Open reports an app that dies at start.
 
 ## Left
 
-- [ ] Install launcher 0.3.0 by hand once on Windows and macOS. Check Install, Open, Update and Update launcher.
+- [ ] Quoin-M `v0.1.3-alpha` AppImage needs glibc 2.38 (Ubuntu 24.04 or newer). Building it on `ubuntu-22.04` would widen that. Change belongs in Quoin-M.
+- [ ] Install the launcher by hand on Windows and macOS and check Install, Open, Update.
 - [ ] Note what SmartScreen and Gatekeeper show. Builds are unsigned.
-- [ ] Open the web apps on the machine that showed "Stopped after". If it still shows, capture the exact text, Network tab and Console.
-- [ ] Decide on D desktop. Merging #9 and tagging `v0.1.1` publishes it at once.
-- [ ] The next V release picks up the timeout fix.
-- [ ] Merging M's `m2-dv` into main will conflict in `kit-runtime/index.js` and the three worker files.
-- [ ] Delete the unused `v0.2.0` draft release on the launcher.
+- [ ] On Linux with NVIDIA, if the window is blank or crashes, start it with `__NV_DISABLE_EXPLICIT_SYNC=1`. Add it to the launcher only if it helps.
 
 ## UX contract
 

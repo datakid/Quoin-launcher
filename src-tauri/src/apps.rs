@@ -477,7 +477,20 @@ pub fn launch(path: &Path) -> Res<()> {
     if appimage && !fuse {
         cmd.env("APPIMAGE_EXTRACT_AND_RUN", "1");
     }
-    cmd.spawn().map(drop).map_err(err)
+    stayed_open(cmd.spawn().map_err(err)?)
+}
+
+fn stayed_open(mut child: std::process::Child) -> Res<()> {
+    for _ in 0..60 {
+        if let Some(status) = child.try_wait().map_err(err)? {
+            return status
+                .success()
+                .then_some(())
+                .ok_or_else(|| "The app closed right after opening".into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
 }
 
 pub fn status(
@@ -597,6 +610,16 @@ mod tests {
                 ("GTK_PATH".into(), None),
             ]
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_app_that_dies_at_start_is_reported() {
+        let start =
+            |script: &str| stayed_open(Command::new("sh").args(["-c", script]).spawn().unwrap());
+        assert!(start("exit 1").is_err());
+        assert!(start("exit 0").is_ok());
+        assert!(start("sleep 30").is_ok());
     }
 
     #[test]
