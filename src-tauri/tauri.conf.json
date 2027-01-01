@@ -1,6 +1,6 @@
 {
   "productName": "Quoin",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "identifier": "com.quoin.launcher",
   "build": { "frontendDist": "../web" },
   "app": {
@@ -14,7 +14,7 @@
     "category": "DeveloperTool",
     "shortDescription": "Launcher for Quoin M, D and V",
     "longDescription": "Opens the Quoin M, D and V workbenches from one window.",
-    "targets": "all",
+    "targets": ["nsis", "deb", "rpm", "appimage", "app", "dmg"],
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"]
   }
 }

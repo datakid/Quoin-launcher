@@ -27,12 +27,17 @@ export function desktop({core,slots,report,status,control}){
  async function check(manual){
   if(checking)return;
   checking=true;draw('launcher');status('Checking…');if(manual)report('');
-  try{merge((await core.invoke('check_apps')).map(row=>({...row,checked:true})))}
+  try{merge((await core.invoke('check_apps',{force:Boolean(manual)})).map(row=>({...row,checked:true})))}
   catch(error){merge(Object.keys(info).map(id=>({id,error:String(error)})))}
   checking=false;draw('launcher');
   const failed=Object.values(info).find(a=>a.error);
   status(summary(ids.map(id=>info[id])));
   if(manual&&failed)report(failed.error);
+ }
+ async function refresh(){
+  const seen=()=>ids.map(id=>info[id].installed).join();
+  const before=seen();await local();
+  if(before!==seen())await check(false);
  }
  function act(id,action){
   if(action==='open')open(id);
@@ -43,5 +48,6 @@ export function desktop({core,slots,report,status,control}){
  }
  const ready=local().then(()=>check(false));
  setInterval(()=>check(false),6*60*60*1000);
+ ready.then(()=>window.addEventListener('focus',refresh));
  return {act,ready};
 }

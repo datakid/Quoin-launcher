@@ -31,9 +31,15 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev xvfb
       - run: rustup update stable && rustup default stable
       - run: cargo fmt --check --manifest-path src-tauri/Cargo.toml
-      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml -- --include-ignored
+      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} cargo test --locked --manifest-path src-tauri/Cargo.toml -- --include-ignored
+        shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}
+      - name: launcher starts and stays open
+        shell: bash
+        run: |
+          cargo build --locked --manifest-path src-tauri/Cargo.toml
+          ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} bash -c './src-tauri/target/debug/quoin & pid=$!; sleep 20; kill -0 $pid && kill $pid'

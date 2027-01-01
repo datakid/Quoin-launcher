@@ -114,6 +114,8 @@ fn get(url: &str) -> Res<Vec<u8>> {
         .map_err(http)
 }
 
+const FRESH: Duration = Duration::from_secs(15 * 60);
+
 pub struct Release {
     pub version: String,
     url: String,
@@ -136,13 +138,49 @@ fn pick(list: &[Value], os: &str, arch: &str) -> Option<Release> {
     })
 }
 
-pub fn latest(id: &str) -> Res<Option<Release>> {
-    let repo = spec(id)?.0;
-    let body = get(&format!(
-        "https://api.github.com/repos/datakid/{repo}/releases?per_page=10"
-    ))?;
-    let list: Vec<Value> = serde_json::from_slice(&body).map_err(err)?;
-    Ok(pick(&list, std::env::consts::OS, std::env::consts::ARCH))
+fn cached(
+    file: &Path,
+    max_age: Duration,
+    fetch: impl FnOnce() -> Res<Vec<u8>>,
+) -> (Vec<Value>, Option<String>) {
+    let parse = |body: &[u8]| serde_json::from_slice::<Vec<Value>>(body).map_err(err);
+    let saved = || fs::read(file).ok().and_then(|b| parse(&b).ok());
+    let age = fs::metadata(file)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok());
+    if age.is_some_and(|a| a < max_age) {
+        if let Some(list) = saved() {
+            return (list, None);
+        }
+    }
+    match fetch().and_then(|body| parse(&body).map(|list| (list, body))) {
+        Ok((list, body)) => {
+            if let Some(dir) = file.parent() {
+                let _ = fs::create_dir_all(dir);
+            }
+            let _ = fs::write(file, body);
+            (list, None)
+        }
+        Err(e) => (saved().unwrap_or_default(), Some(e)),
+    }
+}
+
+pub fn latest(id: &str, dir: &Path, force: bool) -> (Option<Release>, Option<String>) {
+    let repo = match spec(id) {
+        Ok(s) => s.0,
+        Err(e) => return (None, Some(e)),
+    };
+    let max_age = if force { Duration::ZERO } else { FRESH };
+    let (list, error) = cached(&dir.join(format!("{id}.json")), max_age, || {
+        get(&format!(
+            "https://api.github.com/repos/datakid/{repo}/releases?per_page=10"
+        ))
+    });
+    (
+        pick(&list, std::env::consts::OS, std::env::consts::ARCH),
+        error,
+    )
 }
 
 #[cfg(windows)]
@@ -293,8 +331,62 @@ pub fn self_image() -> Option<PathBuf> {
     std::env::var_os("APPIMAGE").map(PathBuf::from)
 }
 
+#[cfg(windows)]
+pub fn updates_itself(dir: &Path) -> bool {
+    let real = |p: PathBuf| fs::canonicalize(p).ok();
+    installed("launcher", dir)
+        .zip(std::env::current_exe().ok())
+        .is_some_and(|((_, exe), own)| real(exe) == real(own))
+}
+
+#[cfg(not(windows))]
+pub fn updates_itself(_dir: &Path) -> bool {
+    cfg!(target_os = "macos") || self_image().is_some()
+}
+
+#[cfg(windows)]
+fn running(bin: &str) -> bool {
+    use std::os::windows::process::CommandExt;
+    let image = format!("{bin}.exe");
+    Command::new("tasklist")
+        .args(["/NH", "/FO", "CSV", "/FI", &format!("IMAGENAME eq {image}")])
+        .creation_flags(0x0800_0000)
+        .output()
+        .is_ok_and(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .to_lowercase()
+                .contains(&image)
+        })
+}
+
+#[cfg(not(windows))]
+fn running(bin: &str) -> bool {
+    command("pgrep")
+        .args(["-x", bin])
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+fn closed(id: &str) -> Res<()> {
+    let (_, name, bin) = spec(id)?;
+    if id != "launcher" && !cfg!(target_os = "linux") && running(bin) {
+        return Err(format!("Close {name}, then try again"));
+    }
+    Ok(())
+}
+
+fn bundle(exe: &Path) -> Option<PathBuf> {
+    let app = exe
+        .ancestors()
+        .find(|p| p.extension().is_some_and(|e| e == "app"))?;
+    let path = app.to_str()?;
+    (!path.contains("/AppTranslocation/") && !path.starts_with("/Volumes/"))
+        .then(|| app.to_path_buf())
+}
+
 pub fn install(id: &str, r: &Release, dir: &Path, progress: Progress) -> Res<Option<PathBuf>> {
     let (_, name, bin) = spec(id)?;
+    closed(id)?;
     if cfg!(windows) {
         let file = download(r, dir, &format!("{bin}-setup.exe"), progress)?;
         if id == "launcher" {
@@ -303,7 +395,7 @@ pub fn install(id: &str, r: &Release, dir: &Path, progress: Progress) -> Res<Opt
                 .spawn()
                 .map_err(err)?;
         } else {
-            let done = run(Command::new(&file).arg("/S"));
+            let done = closed(id).and_then(|_| run(Command::new(&file).arg("/S")));
             let _ = fs::remove_file(file);
             done?;
         }
@@ -311,23 +403,34 @@ pub fn install(id: &str, r: &Release, dir: &Path, progress: Progress) -> Res<Opt
     } else if cfg!(target_os = "macos") {
         let file = download(r, dir, &format!("{bin}.dmg"), progress)?;
         let mount = dir.join(format!("{bin}-mount"));
-        let apps = match installed(id, dir) {
-            Some((_, app)) => app.parent().map(Path::to_path_buf).unwrap_or_default(),
-            None => Path::new(&std::env::var("HOME").map_err(err)?).join("Applications"),
+        let own = std::env::current_exe()
+            .ok()
+            .filter(|_| id == "launcher")
+            .and_then(|exe| bundle(&exe));
+        let app = format!("{name}.app");
+        let target = match own.or_else(|| installed(id, dir).map(|(_, p)| p)) {
+            Some(path) => path,
+            None => Path::new(&std::env::var("HOME").map_err(err)?)
+                .join("Applications")
+                .join(&app),
         };
-        fs::create_dir_all(&apps).map_err(err)?;
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(err)?;
+        }
         run(Command::new("hdiutil")
             .args(["attach", "-nobrowse", "-mountpoint"])
             .arg(&mount)
             .arg(&file))?;
-        let app = format!("{name}.app");
-        let target = apps.join(&app);
         let fresh = target.with_extension("new");
         let _ = fs::remove_dir_all(&fresh);
         let copied = run(Command::new("ditto").arg(mount.join(&app)).arg(&fresh));
         let _ = run(Command::new("hdiutil").arg("detach").arg(&mount));
         let _ = fs::remove_file(file);
         if let Err(e) = copied {
+            let _ = fs::remove_dir_all(&fresh);
+            return Err(e);
+        }
+        if let Err(e) = closed(id) {
             let _ = fs::remove_dir_all(&fresh);
             return Err(e);
         }
@@ -377,11 +480,12 @@ pub fn launch(path: &Path) -> Res<()> {
     cmd.spawn().map(drop).map_err(err)
 }
 
-pub fn status(id: &str, have: Option<String>, found: Res<Option<Release>>) -> Value {
-    let (new, error) = match found {
-        Ok(r) => (r.map(|r| r.version), None),
-        Err(e) => (None, Some(e)),
-    };
+pub fn status(
+    id: &str,
+    have: Option<String>,
+    (found, error): (Option<Release>, Option<String>),
+) -> Value {
+    let new = found.map(|r| r.version);
     let update = matches!((&have, &new), (Some(a), Some(b)) if parts(b) > parts(a));
     json!({ "id": id, "installed": have, "latest": new, "update": update, "error": error })
 }
@@ -437,11 +541,14 @@ mod tests {
     #[test]
     fn status_reports_updates_and_errors() {
         let list = [release("v0.2.0", false, &["Q_0.2.0_x64-setup.exe"])];
-        let found = || Ok(pick(&list, "windows", "x86_64"));
+        let found = || (pick(&list, "windows", "x86_64"), None);
         assert_eq!(status("m", Some("0.1.9".into()), found())["update"], true);
         assert_eq!(status("m", Some("0.2.0".into()), found())["update"], false);
         assert_eq!(status("m", None, found())["update"], false);
-        assert_eq!(status("m", None, Err("offline".into()))["error"], "offline");
+        assert_eq!(
+            status("m", None, (None, Some("offline".into())))["error"],
+            "offline"
+        );
     }
 
     #[test]
@@ -493,13 +600,58 @@ mod tests {
     }
 
     #[test]
+    fn saved_releases_survive_a_failed_check() {
+        let file = std::env::temp_dir().join("quoin-cache/m.json");
+        let _ = fs::remove_file(&file);
+        let none = cached(&file, FRESH, || Err("offline".into()));
+        assert_eq!((none.0.len(), none.1.as_deref()), (0, Some("offline")));
+        let first = cached(&file, FRESH, || Ok(b"[{}]".to_vec()));
+        assert_eq!((first.0.len(), first.1), (1, None));
+        let fresh = cached(&file, FRESH, || panic!("fetched a fresh copy"));
+        assert_eq!(fresh.0.len(), 1);
+        let stale = cached(&file, Duration::ZERO, || Err("limited".into()));
+        assert_eq!((stale.0.len(), stale.1.as_deref()), (1, Some("limited")));
+    }
+
+    #[test]
+    fn the_launcher_updates_only_a_bundle_it_can_replace() {
+        let exe = |p: &str| bundle(Path::new(p));
+        assert_eq!(
+            exe("/Users/a/Desktop/Quoin.app/Contents/MacOS/quoin"),
+            Some("/Users/a/Desktop/Quoin.app".into())
+        );
+        assert_eq!(exe("/Volumes/Quoin/Quoin.app/Contents/MacOS/quoin"), None);
+        assert_eq!(
+            exe("/private/var/x/AppTranslocation/1/d/Quoin.app/Contents/MacOS/quoin"),
+            None
+        );
+    }
+
+    #[test]
     #[ignore]
-    fn installs_quoin_m() {
+    fn installs_opens_and_protects_quoin_m() {
         let dir = std::env::temp_dir().join("quoin-test");
-        let r = latest("m").unwrap().expect("release");
+        let r = latest("m", &dir, true).0.expect("release");
         install("m", &r, &dir, &|_, _| {}).unwrap();
         let (v, path) = installed("m", &dir).expect("not detected");
         assert_eq!(parts(&v), parts(&r.version));
-        assert!(path.exists());
+        if cfg!(target_os = "linux") && std::env::var_os("DISPLAY").is_none() {
+            return;
+        }
+        launch(&path).unwrap();
+        std::thread::sleep(Duration::from_secs(20));
+        assert!(running("quoin-m"), "Quoin M did not stay open");
+        if !cfg!(target_os = "linux") {
+            let refused = install("m", &r, &dir, &|_, _| {}).map(drop);
+            assert_eq!(refused, Err("Close Quoin M, then try again".into()));
+            assert!(running("quoin-m"), "Quoin M was closed");
+        }
+        let _ = if cfg!(windows) {
+            Command::new("taskkill")
+                .args(["/F", "/IM", "quoin-m.exe"])
+                .status()
+        } else {
+            Command::new("pkill").args(["-x", "quoin-m"]).status()
+        };
     }
 }

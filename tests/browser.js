@@ -8,7 +8,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(test,label){for(let i=0;i<100;i++){if(test())return;await pause(50)}throw Error('Timed out waiting for '+label)}
 function mock(){
  const calls=[],later=ms=>new Promise(r=>setTimeout(r,ms));let fail=false;
- const have={m:'0.1.2',d:null,v:null},latest={m:'0.1.3',d:null,v:'0.2.0',launcher:'9.0.0'};
+ const have=window.have={m:'0.1.2',d:null,v:null},latest={m:'0.1.3',d:null,v:'0.2.0',launcher:'9.0.0'};
  const replies={
   installed_apps:()=>['m','d','v'].map(id=>({id,installed:have[id]})),
   check_apps:()=>['m','d','v','launcher'].map(id=>{const installed=id==='launcher'?'0.3.0':have[id];return {id,installed,latest:latest[id],error:null,update:!!installed&&installed!==latest[id]&&!!latest[id]}}),
@@ -64,6 +64,10 @@ const all={...tests,
   win.failInstall=false;side('v').click();await until(()=>/%/.test(label('v')),'progress');await until(()=>open('v').textContent==='Open','V to install');
   check(label('v'),'Web');check(doc.getElementById('error').hidden,true);
   side('m').click();await until(()=>label('m')==='Web','M to update');check(doc.getElementById('status').textContent,'Up to date');
+  const checks=()=>win.calls.filter(c=>c[0]==='check_apps').length,seen=checks();
+  win.have.v=null;win.dispatchEvent(new win.Event('focus'));
+  await until(()=>open('v').textContent==='Launch','the removed app to show');await until(()=>checks()===seen+1,'a new check');
+  await until(()=>label('v')==='Install','Install after removal');
   document.body.dataset.done='yes';
  }
 };

@@ -46,7 +46,6 @@ jobs:
           if-no-files-found: error
           path: |
             src-tauri/target/**/release/bundle/*/Quoin*.exe
-            src-tauri/target/**/release/bundle/*/Quoin*.msi
             src-tauri/target/**/release/bundle/*/Quoin*.dmg
             src-tauri/target/**/release/bundle/*/Quoin*.deb
             src-tauri/target/**/release/bundle/*/Quoin*.rpm

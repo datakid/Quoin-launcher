@@ -31,7 +31,7 @@ fn installed_apps(app: AppHandle) -> Result<Vec<Value>, String> {
 }
 
 #[tauri::command(async)]
-fn check_apps(app: AppHandle) -> Result<Vec<Value>, String> {
+fn check_apps(app: AppHandle, force: bool) -> Result<Vec<Value>, String> {
     let dir = dir(&app)?;
     let own = app.package_info().version.to_string();
     let mut rows: Vec<Value> = std::thread::scope(|s| {
@@ -39,7 +39,10 @@ fn check_apps(app: AppHandle) -> Result<Vec<Value>, String> {
             .iter()
             .copied()
             .chain(["launcher"])
-            .map(|id| s.spawn(move || (id, apps::latest(id))))
+            .map(|id| {
+                let dir = &dir;
+                s.spawn(move || (id, apps::latest(id, dir, force)))
+            })
             .collect();
         jobs.into_iter()
             .filter_map(|j| j.join().ok())
@@ -53,7 +56,7 @@ fn check_apps(app: AppHandle) -> Result<Vec<Value>, String> {
             })
             .collect()
     });
-    if cfg!(target_os = "linux") && apps::self_image().is_none() {
+    if !apps::updates_itself(&dir) {
         for row in rows.iter_mut().filter(|r| r["id"] == "launcher") {
             row["manual"] = json!(true);
         }
@@ -85,7 +88,9 @@ fn install_app(app: AppHandle, id: String, on: Channel<Value>) -> Result<String,
 
 fn install(app: &AppHandle, id: &str, on: &Channel<Value>) -> Result<String, String> {
     let dir = dir(app)?;
-    let release = apps::latest(id)?.ok_or("No desktop release for this system yet")?;
+    let (found, error) = apps::latest(id, &dir, false);
+    let release =
+        found.ok_or_else(|| error.unwrap_or("No desktop release for this system yet".into()))?;
     let last = Cell::new(u64::MAX);
     let path = apps::install(id, &release, &dir, &|done, total| {
         let percent = (done * 100).checked_div(total).unwrap_or(0).min(100);
