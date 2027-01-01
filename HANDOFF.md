@@ -15,6 +15,7 @@ Launcher 0.3.1 is published. Updating 0.3.0 to 0.3.1 with its own button was run
 - The macOS launcher updates the copy it runs from.
 - A Windows launcher not installed from the setup exe offers the download page instead of updating itself.
 - Open reports an app that dies at start.
+- A download with no data for 60 seconds stops with an error.
 
 ## Left
 

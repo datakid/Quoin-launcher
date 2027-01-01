@@ -1,6 +1,6 @@
 {
   "productName": "Quoin",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "identifier": "com.quoin.launcher",
   "build": { "frontendDist": "../web" },
   "app": {

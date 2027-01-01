@@ -3,9 +3,10 @@ use sha2::{Digest, Sha256};
 use std::{
     ffi::{OsStr, OsString},
     fs,
-    io::{Read, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     process::Command,
+    sync::mpsc,
     time::Duration,
 };
 use ureq::tls::{RootCerts, TlsConfig};
@@ -91,6 +92,7 @@ fn agent(limit: Duration) -> ureq::Agent {
     ureq::Agent::config_builder()
         .tls_config(tls)
         .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_recv_response(Some(Duration::from_secs(30)))
         .timeout_global(Some(limit))
         .build()
         .into()
@@ -282,17 +284,63 @@ fn save(mut from: impl Read, r: &Release, part: &Path, progress: Progress) -> Re
     Ok(())
 }
 
+struct Watched {
+    chunks: mpsc::Receiver<io::Result<Vec<u8>>>,
+    pending: io::Cursor<Vec<u8>>,
+    idle: Duration,
+}
+
+fn watched(mut from: impl Read + Send + 'static, idle: Duration) -> Watched {
+    let (send, chunks) = mpsc::sync_channel(4);
+    std::thread::spawn(move || {
+        let mut buf = vec![0u8; 1 << 16];
+        loop {
+            let chunk = from.read(&mut buf).map(|n| buf[..n].to_vec());
+            let more = matches!(&chunk, Ok(c) if !c.is_empty());
+            if send.send(chunk).is_err() || !more {
+                break;
+            }
+        }
+    });
+    Watched {
+        chunks,
+        pending: io::Cursor::default(),
+        idle,
+    }
+}
+
+impl Read for Watched {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let n = self.pending.read(out)?;
+        if n > 0 {
+            return Ok(n);
+        }
+        match self.chunks.recv_timeout(self.idle) {
+            Ok(chunk) => {
+                self.pending = io::Cursor::new(chunk?);
+                self.pending.read(out)
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "the connection stalled",
+            )),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Ok(0),
+        }
+    }
+}
+
 fn download(r: &Release, dir: &Path, file: &str, progress: Progress) -> Res<PathBuf> {
     if !r.url.starts_with("https://github.com/datakid/") {
         return Err("Unexpected download address".into());
     }
     fs::create_dir_all(dir).map_err(err)?;
-    let mut res = agent(Duration::from_secs(1800))
+    let res = agent(Duration::from_secs(1800))
         .get(&r.url)
         .header("User-Agent", "quoin-launcher")
         .call()
         .map_err(http)?;
-    let body = res.body_mut().with_config().limit(400 << 20).reader();
+    let body = res.into_body().into_with_config().limit(400 << 20).reader();
+    let body = watched(body, Duration::from_secs(60));
     let part = dir.join(format!("{file}.part"));
     if let Err(e) = save(body, r, &part, progress) {
         let _ = fs::remove_file(&part);
@@ -562,6 +610,33 @@ mod tests {
             status("m", None, (None, Some("offline".into())))["error"],
             "offline"
         );
+    }
+
+    struct Halts(bool);
+
+    impl Read for Halts {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            if std::mem::replace(&mut self.0, true) {
+                std::thread::sleep(Duration::from_secs(5));
+                return Ok(0);
+            }
+            out[..3].copy_from_slice(b"abc");
+            Ok(3)
+        }
+    }
+
+    #[test]
+    fn a_stalled_download_gives_up_and_a_whole_one_arrives() {
+        let mut got = Vec::new();
+        let stalled = watched(Halts(false), Duration::from_millis(200)).read_to_end(&mut got);
+        assert_eq!(stalled.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert_eq!(got, b"abc");
+        let whole = vec![7u8; 200_000];
+        let mut got = Vec::new();
+        watched(io::Cursor::new(whole.clone()), Duration::from_secs(5))
+            .read_to_end(&mut got)
+            .unwrap();
+        assert_eq!(got, whole);
     }
 
     #[test]
