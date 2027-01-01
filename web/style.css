@@ -125,13 +125,18 @@ dialog::backdrop{background:#14110fb3}
 .query{border-bottom:1px solid var(--line);padding:16px 16px 16px 20px;gap:10px}
 input{width:100%;outline:none!important;font-size:19px}
 input::placeholder{color:var(--muted);opacity:1}
-#close{font:13px var(--mono);border:1px solid var(--line);height:34px;padding:0 10px}
+#close,#done{font:13px var(--mono);border:1px solid var(--line);height:34px;padding:0 10px}
 #results{padding:8px;max-height:54vh;flex:0 1 auto;min-height:0;overflow:auto}
 #results:not(:has(button)){padding:22px 12px 24px;color:var(--muted)}
-#results button{width:100%;height:44px;justify-content:start;gap:10px;padding:0 12px}
-#results button.active{background:var(--fg);color:var(--bg)}
-#results button:focus-visible{outline-offset:-4px}
+#results button,#builds a{width:100%;height:44px;justify-content:start;gap:10px;padding:0 12px}
+#results button.active,#builds a:hover,#builds a:focus-visible{background:var(--fg);color:var(--bg)}
+#results button:focus-visible,#builds a:focus-visible{outline-offset:-4px}
 #results kbd{margin-left:auto}
+#picker .query h3{flex:1;margin:0;font-size:20px}
+#builds{padding:8px;overflow:auto;min-height:0}
+#builds a{display:flex;align-items:center;border-radius:8px;color:inherit;text-decoration:none;font-weight:600}
+#builds small{margin-left:auto;font:12px var(--mono);white-space:nowrap}
+#builds a:is(:hover,:focus-visible) kbd{border-color:currentColor;background:transparent;color:inherit}
 #results button.active kbd{border-color:currentColor;background:transparent;color:inherit}
 .hit{width:22px;height:22px;border-radius:6px}
 .hints{display:flex;gap:16px;padding:10px 20px;border-top:1px solid var(--line);font:11px var(--mono);letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}

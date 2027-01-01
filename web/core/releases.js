@@ -26,6 +26,17 @@ export function pick(list,target,repo){
  }
  return null;
 }
+const SYSTEMS=[['Windows','windows','x64'],['macOS · Apple silicon','macos','arm64'],['macOS · Intel','macos','x64'],['Linux','linux','x64']];
+export function builds(list,repo){
+ const found=[];
+ for(const [label,os,arch] of SYSTEMS){
+  const build=pick(list,{os,arch},repo);if(!build)continue;
+  const same=found.find(b=>b.url===build.url);
+  if(same){same.label='macOS';same.arches.push(arch)}else found.push({...build,label,os,arches:[arch]});
+ }
+ return found;
+}
+export const fitsHere=(build,target)=>build.os===target.os&&(build.os==='windows'||build.arches.includes(target.arch));
 function read(storage){try{return JSON.parse(storage.getItem(KEY))||{}}catch{return {}}}
 export async function releases(repo,{get=(...a)=>fetch(...a),storage=globalThis.localStorage,now=Date.now()}={}){
  const saved=read(storage)[repo];

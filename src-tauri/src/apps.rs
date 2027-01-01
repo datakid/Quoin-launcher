@@ -1,6 +1,7 @@
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
+    ffi::{OsStr, OsString},
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -36,12 +37,38 @@ pub fn parts(v: &str) -> Vec<u64> {
         .collect()
 }
 
+fn outside(
+    vars: impl Iterator<Item = (OsString, OsString)>,
+    mount: &str,
+) -> Vec<(OsString, Option<String>)> {
+    vars.filter_map(|(key, value)| {
+        let value = value.to_str().filter(|v| v.contains(mount))?;
+        let kept: Vec<&str> = value.split(':').filter(|p| !p.starts_with(mount)).collect();
+        Some((key, (!kept.is_empty()).then(|| kept.join(":"))))
+    })
+    .collect()
+}
+
+pub fn command(program: impl AsRef<OsStr>) -> Command {
+    let mut cmd = Command::new(program);
+    if let Some(mount) = std::env::var("APPDIR").ok().filter(|m| !m.is_empty()) {
+        for (key, value) in outside(std::env::vars_os(), &mount) {
+            match value {
+                Some(value) => cmd.env(key, value),
+                None => cmd.env_remove(key),
+            };
+        }
+        for key in ["APPDIR", "APPIMAGE", "ARGV0", "OWD"] {
+            cmd.env_remove(key);
+        }
+    }
+    cmd
+}
+
 fn fits(name: &str, os: &str, arch: &str) -> bool {
     match (os, arch) {
         ("windows", _) => name.ends_with("_x64-setup.exe"),
-        ("macos", "aarch64") => {
-            name.ends_with("_universal.dmg") || name.ends_with("_aarch64.dmg")
-        }
+        ("macos", "aarch64") => name.ends_with("_universal.dmg") || name.ends_with("_aarch64.dmg"),
         ("macos", _) => name.ends_with("_universal.dmg") || name.ends_with("_x64.dmg"),
         ("linux", "x86_64") => name.ends_with("_amd64.AppImage"),
         _ => false,
@@ -180,7 +207,7 @@ pub fn installed(id: &str, dir: &Path) -> Option<(String, PathBuf)> {
         })
         .max_by_key(|(v, _)| parts(v));
     own.or_else(|| {
-        let out = Command::new("dpkg-query")
+        let out = command("dpkg-query")
             .args(["-W", "-f=${Version}", bin])
             .output()
             .ok()?;
@@ -312,14 +339,14 @@ pub fn install(id: &str, r: &Release, dir: &Path, progress: Progress) -> Res<Opt
         let fresh = target.with_extension("new");
         fs::copy(&path, &fresh).map_err(err)?;
         let _ = fs::remove_file(path);
-        run(Command::new("chmod").arg("755").arg(&fresh))?;
+        run(command("chmod").arg("755").arg(&fresh))?;
         fs::rename(&fresh, &target).map_err(err)?;
         Ok(Some(target))
     } else {
         let old = installed(id, dir);
         let target = format!("{bin}_{}.AppImage", r.version);
         let path = download(r, dir, &target, progress)?;
-        run(Command::new("chmod").arg("755").arg(&path))?;
+        run(command("chmod").arg("755").arg(&path))?;
         if let Some((_, p)) = old.filter(|(_, p)| p.starts_with(dir) && *p != path) {
             let _ = fs::remove_file(p);
         }
@@ -333,7 +360,7 @@ pub fn launch(path: &Path) -> Res<()> {
         c.arg(path);
         c
     } else {
-        Command::new(path)
+        command(path)
     };
     let appimage = path.extension().is_some_and(|e| e == "AppImage");
     let fuse = [
@@ -389,10 +416,18 @@ mod tests {
             release(
                 "v0.1.3-alpha",
                 false,
-                &["Q_0.1.3_aarch64.dmg", "Q_0.1.3_x64-setup.exe", "Q_0.1.3_amd64.AppImage"],
+                &[
+                    "Q_0.1.3_aarch64.dmg",
+                    "Q_0.1.3_x64-setup.exe",
+                    "Q_0.1.3_amd64.AppImage",
+                ],
             ),
         ];
-        for (os, arch) in [("windows", "x86_64"), ("macos", "aarch64"), ("linux", "x86_64")] {
+        for (os, arch) in [
+            ("windows", "x86_64"),
+            ("macos", "aarch64"),
+            ("linux", "x86_64"),
+        ] {
             assert_eq!(pick(&list, os, arch).unwrap().version, "0.1.3-alpha");
         }
         assert!(pick(&list, "macos", "x86_64").is_none());
@@ -438,6 +473,23 @@ mod tests {
         replace(&fresh, &target).unwrap();
         assert!(target.join("inside").exists());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn launched_apps_do_not_inherit_the_appimage_paths() {
+        let vars = [
+            ("LD_LIBRARY_PATH", "/tmp/.mount_Q/usr/lib:/opt/lib"),
+            ("GTK_PATH", "/tmp/.mount_Q/usr/lib/gtk"),
+            ("HOME", "/home/a"),
+        ]
+        .map(|(k, v)| (OsString::from(k), OsString::from(v)));
+        assert_eq!(
+            outside(vars.into_iter(), "/tmp/.mount_Q"),
+            [
+                ("LD_LIBRARY_PATH".into(), Some("/opt/lib".into())),
+                ("GTK_PATH".into(), None),
+            ]
+        );
     }
 
     #[test]

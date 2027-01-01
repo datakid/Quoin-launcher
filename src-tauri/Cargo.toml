@@ -4,7 +4,7 @@ version = "0.3.0"
 edition = "2021"
 rust-version = "1.90"
 publish = false
-description = "Launcher for Quion M, D and V"
+description = "Launcher for Quoin M, D and V"
 authors = ["datakid"]
 
 [lib]

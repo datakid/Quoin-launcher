@@ -27,7 +27,27 @@ async function launcher(){
  await until(()=>frame.contentDocument?.getElementById('status')?.textContent.includes('update'),'the update check');
  return frame;
 }
+function site(){
+ localStorage.removeItem('quion.releases');
+ const asset=(repo,name)=>({name,size:52428800,browser_download_url:'https://github.com/'+repo+'/releases/download/v1/'+name});
+ window.fetch=async url=>{const repo=url.split('/repos/')[1].split('/releases')[0];return {ok:true,json:async()=>repo.endsWith('Quoin-V')?[]:[{tag_name:'v1.0.0',draft:false,assets:['Q_x64-setup.exe','Q_aarch64.dmg','Q_amd64.AppImage'].map(n=>asset(repo,n))}]}};
+}
 const all={...tests,
+ async 'web offers every platform for each app'(){
+  const base=new URL('../web/',import.meta.url).href,html=await (await fetch(base+'index.html')).text();
+  const frame=document.createElement('iframe');frame.style.cssText='width:1180px;height:640px;border:0';
+  frame.srcdoc=html.replace('<head>','<head><base href="'+base+'"><script>('+site+')()</'+'script>');
+  document.body.append(frame);
+  const doc=()=>frame.contentDocument,side=id=>doc().querySelector('[data-id='+id+'] .side');
+  await until(()=>doc()?.querySelectorAll('.side').length===2&&!doc().getElementById('get').hidden,'the download buttons');
+  check(side('v'),null);side('m').click();
+  const rows=()=>Array.from(doc().querySelectorAll('#builds a'));
+  check(doc().getElementById('picker').open,true);check(doc().getElementById('pickerTitle').textContent,'Quoin M');
+  check(rows().map(a=>a.href.split('/').pop()).join(),'Q_x64-setup.exe,Q_aarch64.dmg,Q_amd64.AppImage');
+  check(rows().filter(a=>'here' in a.dataset).length,1);check(rows()[0].querySelector('small').textContent,'1.0.0 · 50 MB');
+  doc().getElementById('done').click();check(doc().getElementById('picker').open,false);
+  frame.remove();localStorage.removeItem('quion.releases');
+ },
  async 'bug: the old runtime counts engine loading as run time'(){check(await attempt(Before,0,{ms:300}),'Stopped after 300 ms')},
  async 'fix: the new runtime waits for the engine, then runs'(){check(await attempt(After,0,{ms:300}),'done')},
  async 'fix: the new runtime still stops a long run'(){check(await attempt(After,2000,{ms:300}),'Stopped after 300 ms')},

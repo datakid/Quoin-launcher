@@ -73,12 +73,7 @@ fn install_app(app: AppHandle, id: String, on: Channel<Value>) -> Result<String,
         known(&id)?;
     }
     let busy = app.state::<Busy>();
-    if !busy
-        .0
-        .lock()
-        .map_err(|e| e.to_string())?
-        .insert(id.clone())
-    {
+    if !busy.0.lock().map_err(|e| e.to_string())?.insert(id.clone()) {
         return Err("Already installing".into());
     }
     let result = install(&app, &id, &on);
@@ -114,7 +109,7 @@ fn restart(app: &AppHandle, path: Option<PathBuf>) -> Result<(), String> {
         } else {
             "sleep 1; exec \"$0\""
         };
-        std::process::Command::new("sh")
+        apps::command("sh")
             .args(["-c", start])
             .arg(path)
             .spawn()

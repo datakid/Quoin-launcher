@@ -1,6 +1,6 @@
 import {apps} from './apps/registry.js';
 import {desktop} from './core/desktop.js';
-import {LAUNCHER,detect,pick,releases,releasesPage} from './core/releases.js';
+import {LAUNCHER,builds,detect,fitsHere,releases,releasesPage} from './core/releases.js';
 const $=id=>document.getElementById(id), native=window.__TAURI__, slots={}, theme=window.appearance;
 function el(tag,cls='',text=''){const node=document.createElement(tag);node.className=cls;node.textContent=text;return node}
 function icon(name){const svg=document.createElementNS('http://www.w3.org/2000/svg','svg'),use=document.createElementNS(svg.namespaceURI,'use');use.setAttribute('href','#'+name);svg.setAttribute('aria-hidden','true');svg.append(use);return svg}
@@ -64,7 +64,7 @@ for(const [mode,title] of Object.entries(theme.modes)){
 }
 update();trigger.onclick=()=>toggleMenu(menu.hidden);
 for(const type of ['pointerdown','focusin'])document.addEventListener(type,e=>{if(!e.target.closest('.themes'))toggleMenu(false)});
-const dialog=document.querySelector('dialog'),filter=$('filter'),results=$('results');let selected=0;
+const dialog=$('palette'),picker=$('picker'),filter=$('filter'),results=$('results');let selected=0;
 commands.push({label:'Open a workbook in Quoin web',keywords:'excel xlsx xlsm file upload power query vba',run:()=>$('quoin').click()});
 commands.push({label:'Launcher source',run:()=>$('repo').click()});
 function highlight(index){const rows=results.children;if(!rows.length)return;selected=(index+rows.length)%rows.length;Array.from(rows).forEach((r,i)=>r.classList.toggle('active',i===selected));rows[selected].scrollIntoView({block:'nearest'})}
@@ -76,6 +76,7 @@ results.addEventListener('pointermove',e=>{const row=e.target.closest('button'),
 document.addEventListener('keydown',e=>{
  const key=e.key.toLowerCase(),dir=key==='arrowdown'?1:key==='arrowup'?-1:0;
  if(e.isComposing||e.altKey||e.repeat&&!dir)return;
+ if(picker.open){if(dir){e.preventDefault();const rows=Array.from($('builds').children);rows[(rows.indexOf(e.target)+dir+rows.length)%rows.length].focus()}return}
  if((e.ctrlKey||e.metaKey)&&key==='k'){e.preventDefault();dialog.open?dialog.close():open();return}
  if(e.metaKey||e.ctrlKey)return;
  if(dialog.open){if(dir){e.preventDefault();filter.focus();highlight(selected+dir)}else if(key==='enter'&&e.target===filter){e.preventDefault();results.children[selected]?.click()}return}
@@ -86,23 +87,37 @@ document.addEventListener('keydown',e=>{
  const i=/^[1-9]$/.test(key)?Number(key)-1:list.findIndex(a=>a.letter===key.toUpperCase());if(launchers[i]){e.preventDefault();launchers[i].click()}
 });
 const get=$('get');
+function choose(title,found,target){
+ const rows=found.map(build=>{
+  const a=el('a','',build.label),here=fitsHere(build,target);a.href=build.url;a.rel='noopener noreferrer';
+  if(here){a.dataset.here='';a.append(el('kbd','','This computer'))}
+  a.append(el('small','',build.version+' · '+Math.max(1,Math.round(build.size/1048576))+' MB'));a.onclick=()=>picker.close();return a;
+ });
+ $('pickerTitle').textContent=title;$('builds').replaceChildren(...rows);toggleMenu(false);picker.showModal();
+ ($('builds').querySelector('[data-here]')||rows[0]).focus();
+}
+$('done').onclick=()=>picker.close();picker.onclick=e=>{if(e.target===picker)picker.close()};
 async function downloads(){
  const target=await detect();if(!target)return;
- const system={windows:'Windows',macos:target.arch==='arm64'?'Mac with Apple silicon':'Mac with Intel',linux:'Linux'}[target.os];
- const find=async repo=>{try{const found=pick(await releases(repo),target,repo);return found&&{...found,label:'Download'}}catch{return {url:releasesPage(repo),label:'Releases'}}};
- find(LAUNCHER).then(found=>{
-  if(!found)return;
-  get.append(icon('down'),'Get desktop app');get.href=found.url;get.title=found.version?'Quoin Launcher '+found.version+' for '+system:'Quoin Launcher releases';get.hidden=false;
-  commands.push({label:'Get the desktop launcher',keywords:'download install '+system,run:()=>get.click()});
+ const offer=async(repo,a,title)=>{
+  let found;try{found=builds(await releases(repo),repo)}catch{}
+  if(found&&!found.length)return false;
+  a.href=releasesPage(repo);a.target='_blank';a.rel='noopener noreferrer';a.replaceChildren(icon('down'),found?title:'Releases');
+  if(found){a.setAttribute('aria-haspopup','dialog');a.onclick=e=>{e.preventDefault();choose(a.dataset.heading,found,target)}}
+  return true;
+ };
+ get.dataset.heading='Quoin Launcher';
+ offer(LAUNCHER,get,'Get desktop app').then(shown=>{
+  if(!shown)return;
+  get.hidden=false;commands.push({label:'Get the desktop launcher',keywords:'download install windows macos mac linux',run:()=>get.click()});
  });
  for(const app of list){
   if(app.status!=='live'||!app.repo)continue;
-  find(app.repo).then(found=>{
-   if(!found)return;
-   const a=link(found.label,found.url,false,app),card=Array.from($('apps').children).find(c=>c.dataset.id===app.id);
-   a.classList.add('side');a.firstChild.replaceWith(icon('down'));if(found.version){a.removeAttribute('target');a.title=app.name+' '+found.version+' for '+system}
-   card.querySelector('.primary').after(a);
-   commands.push({id:app.id,mark:app.mark,label:found.label+' · '+app.name,keywords:'install desktop '+app.role+' '+app.language,run:()=>a.click()});
+  const a=el('a','source side'),card=Array.from($('apps').children).find(c=>c.dataset.id===app.id);a.dataset.heading=app.name;
+  offer(app.repo,a,'Download').then(shown=>{
+   if(!shown)return;
+   a.setAttribute('aria-label',a.textContent+' — '+app.name);card.querySelector('.primary').after(a);
+   commands.push({id:app.id,mark:app.mark,label:a.textContent+' · '+app.name,keywords:'install desktop windows macos mac linux '+app.role+' '+app.language,run:()=>a.click()});
   });
  }
 }

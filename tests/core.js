@@ -1,5 +1,5 @@
 import {apps} from '../web/apps/registry.js';
-import {detect,pick,releases} from '../web/core/releases.js';
+import {builds,detect,fitsHere,pick,releases} from '../web/core/releases.js';
 import {cardState,launcherState,summary} from '../web/core/state.js';
 const equal=(got,want)=>{const a=JSON.stringify(got),b=JSON.stringify(want);if(a!==b)throw Error('got '+a+', wanted '+b)};
 const repo='datakid/Quoin-M',asset=name=>({name,size:1,browser_download_url:'https://github.com/'+repo+'/releases/download/v1/'+name});
@@ -15,6 +15,12 @@ export const tests={
   equal(pick(list,{os:'windows',arch:'x64'},repo).url.split('/').pop(),'Q_0.1.3_x64-setup.exe');
   equal(pick(list,{os:'macos',arch:'arm64'},repo).url.split('/').pop(),'Q_0.1.3_aarch64.dmg');
   equal(pick(list,{os:'linux',arch:'x64'},repo).version,'0.1.3-alpha');
+ },
+ 'lists the latest build of each platform'(){
+  const older={tag_name:'v0.1.0',draft:false,assets:[asset('Q_0.1.0_x64.dmg')]};
+  equal(builds([...list,older],repo).map(b=>[b.label,b.version]),[['Windows','0.1.3-alpha'],['macOS · Apple silicon','0.1.3-alpha'],['macOS · Intel','0.1.0'],['Linux','0.1.3-alpha']]);
+  const universal=builds([{tag_name:'v1',draft:false,assets:[asset('Q_1_universal.dmg')]}],repo);
+  equal(universal.map(b=>b.label),['macOS']);equal(fitsHere(universal[0],{os:'macos',arch:'x64'}),true);equal(fitsHere(universal[0],{os:'linux',arch:'x64'}),false);
  },
  'offers nothing when no build fits'(){
   equal(pick(list,{os:'macos',arch:'x64'},repo),null);equal(pick([],{os:'windows',arch:'x64'},repo),null);equal(pick(list,null,repo),null);
