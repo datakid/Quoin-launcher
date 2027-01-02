@@ -6,7 +6,7 @@ Rules: no code comments, no visual redesign, no new dependencies without a reaso
 
 Current focus is the desktop launcher. Quoin-M, Quoin-D and Quoin-V continue on their own.
 
-Launcher 0.3.1 is published. Updating 0.3.0 to 0.3.1 with its own button was run on Linux. CI on Windows, macOS and Linux installs Quoin M and opens it. Windows and macOS also refuse to overwrite it while open.
+Launcher 0.3.2 is published. Updating 0.3.0 to 0.3.1 and 0.3.1 to 0.3.2 with its own button was run on Linux. CI on Windows, macOS and Linux installs Quoin M and opens it. Windows and macOS also refuse to overwrite it while open.
 
 ## Desktop behaviour
 
